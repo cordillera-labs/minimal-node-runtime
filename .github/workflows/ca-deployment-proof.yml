@@ -36,7 +36,7 @@ jobs:
       - name: Read pinned tool and registry configuration
         run: grep -E '^[A-Z_]+=' toolchain.env >> "$GITHUB_ENV"
       - name: Login for published baseline images
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -187,7 +187,7 @@ jobs:
           scripts/smoke-test.sh minimal-node-runtime:canary \
             "$(python3 scripts/lock.py get "$RUNNER_TEMP/work/canary.lock" NODE_VERSION)"
       - name: Login for isolated GHCR publication
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
