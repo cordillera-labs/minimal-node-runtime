@@ -4,10 +4,18 @@ The full workflow is integration-tested by Actions. These tests catch accidental
 reversion to GITHUB_TOKEN for PR authoring and overbroad App permissions.
 """
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTION = "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1"
+ACTION = "actions/create-github-app-token"
+
+
+def app_action_pins(workflow):
+    refs = re.findall(r"(?m)^\s*uses:\s*" + re.escape(ACTION) + r"@([^\s#]+)", workflow)
+    if not refs or any(re.fullmatch(r"[0-9a-f]{40}", ref) is None for ref in refs):
+        raise ValueError("GitHub App action must use an immutable full commit SHA")
+    return refs
 
 
 class ToolchainGitHubAppWiring(unittest.TestCase):
@@ -21,7 +29,8 @@ class ToolchainGitHubAppWiring(unittest.TestCase):
     def test_app_token_is_scoped_to_one_repo_and_two_permissions(self):
         for content in (self.update, self.security):
             with self.subTest(workflow="update" if content == self.update else "security"):
-                self.assertIn(ACTION, content)
+                pins = app_action_pins(content)
+                self.assertEqual(len(pins), 1 if content == self.update else 2)
                 self.assertIn("vars.TOOLCHAIN_APP_CLIENT_ID", content)
                 self.assertIn("secrets.TOOLCHAIN_APP_PRIVATE_KEY", content)
                 self.assertIn("permission-contents: write", content)
@@ -32,6 +41,19 @@ class ToolchainGitHubAppWiring(unittest.TestCase):
                 self.assertNotIn("          repositories:", content)
                 self.assertNotIn("          owner:", content)
                 self.assertIn("steps.toolchain-app.outputs.token || github.token", content)
+
+    def test_app_token_action_pins_are_consistent(self):
+        pins = app_action_pins(self.update) + app_action_pins(self.security)
+        self.assertEqual(len(set(pins)), 1)
+
+    def test_app_token_pin_guard_rejects_mutable_or_missing_refs(self):
+        for ref in ("v3", "main", "deadbeef", ""):
+            with self.subTest(ref=ref):
+                with self.assertRaises(ValueError):
+                    app_action_pins("        uses: " + ACTION + "@" + ref)
+        with self.assertRaises(ValueError):
+            app_action_pins("# No token action")
+        self.assertEqual(app_action_pins("        uses: " + ACTION + "@" + "a" * 40 + " # v3.4.0"), ["a" * 40])
 
     def test_routine_only_uses_app_for_pr_mutations(self):
         self.assertIn("ROUTINE_APP_TOKEN: ${{ steps.toolchain-app.outputs.token }}", self.update)
