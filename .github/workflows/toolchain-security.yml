@@ -92,6 +92,7 @@ jobs:
           # or an unavailable patched release. Never close on that ambiguity.
           if jq -e '(.faults | length) == 0 and (.blocked | length) == 0 and .selected == null and (.queued | length) == 0' \
               "$RUNNER_TEMP/toolchain-security.json" >/dev/null; then
+            [[ "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$(git rev-parse HEAD)" ]] || { echo 'Main advanced after plan; defer alert reconciliation'; exit 0; }
             scripts/issue.sh close toolchain-security-failure \
               'Automated toolchain security update did not finish' \
               "Fresh advisory observation of main found no unresolved direct toolchain update or pending security PR ($RUN_URL)."
@@ -128,7 +129,8 @@ jobs:
             branch=$(jq -er .headRefName <<<"$item")
             old_head=$(jq -er .headRefOid <<<"$item")
             author=$(jq -er .author.login <<<"$item")
-            [[ "$branch" =~ ^security/toolchain-$tool-$new-[0-9]+$ && "$old_head" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            prefix="security/toolchain-$tool-$new-"
+            [[ "$branch" = "$prefix"* && "${branch#"$prefix"}" =~ ^[0-9]+$ && "$old_head" =~ ^[0-9a-f]{40}$ ]] || exit 1
             [[ "$(jq -er .baseRefName <<<"$item")" = main && "$(jq -r .isDraft <<<"$item")" = false ]] || exit 1
             if [[ "$author" != 'github-actions[bot]' ]]; then
               [[ -n "$APP_SLUG" && ( "$author" = "app/$APP_SLUG" || "$author" = "$APP_SLUG[bot]" ) ]] || exit 1
@@ -138,7 +140,7 @@ jobs:
               git fetch --quiet --unshallow origin main
             fi
             git fetch --quiet origin "$branch"
-            [[ "$(git rev-parse "origin/$branch")" = "$old_head" ]] || exit 1
+            [[ "$(git rev-parse FETCH_HEAD)" = "$old_head" ]] || exit 1
             merge_base=$(git merge-base "$planned_main" "$old_head")
             [[ "$(git diff --name-only --no-renames "$merge_base" "$old_head")" = toolchain.env ]] || exit 1
             git show "$merge_base:toolchain.env" > "$RUNNER_TEMP/security-original.env"
@@ -290,11 +292,21 @@ jobs:
           TOOLCHAIN_APP_TOKEN: ${{ steps.merge-app.outputs.token }}
           TESTED_MAIN: ${{ steps.propose.outputs.tested_main }}
         run: |
-          git fetch --quiet origin main
+          # The checkout's original App token may have expired during CI.
+          # Use the fresh scoped token (or job token) for this read-only fetch.
+          auth=$(printf 'x-access-token:%s' "${TOOLCHAIN_APP_TOKEN:-$GH_TOKEN}" | base64 -w0)
+          echo "::add-mask::$auth"
+          fetch_args=()
           if [[ "$(git rev-parse --is-shallow-repository)" = true ]]; then
-            git fetch --quiet --unshallow origin main
+            fetch_args=(--unshallow)
           fi
-          python3 scripts/toolchain_observation_drift.py "$TESTED_MAIN" "$(git rev-parse origin/main)"
+          git -c http.https://github.com/.extraheader= \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            fetch --quiet "${fetch_args[@]}" origin main
+          unset auth
+          current_main=$(git rev-parse FETCH_HEAD)
+          python3 scripts/toolchain_observation_drift.py "$TESTED_MAIN" "$current_main"
+          [[ "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$current_main" ]] || { echo 'Main advanced during validation'; exit 1; }
           actual=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
           [ "$actual" = "$HEAD" ] || { echo 'PR head changed after CI'; exit 1; }
           # Honor branch protection; never use --admin or force.
