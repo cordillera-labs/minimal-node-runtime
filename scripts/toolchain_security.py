@@ -200,7 +200,7 @@ def advisory_affected(v, expression, patch_map):
     return affected(v, by_major[v[0]]) if v[0] in by_major else False
 
 
-def pick(tool, repo, pinned, releases, advisories):
+def pick(tool, repo, pinned, releases, advisories, blocked=None):
     """Choose the earliest published same-major release that fixes all GHSA risks.
 
     A patched version takes precedence over an older advisories' stale
@@ -231,6 +231,8 @@ def pick(tool, repo, pinned, releases, advisories):
                 # The published fix exists, but only across a major boundary.
                 # This is a human migration, never an automatic error or
                 # downgrade to an unrelated same-major release.
+                if blocked is not None:
+                    blocked.append(f"{tool}: {advisory['ghsa_id']} requires a major-version migration")
                 return None
             raise ValueError(f"missing valid patched version for {advisory['ghsa_id']}")
         # A publisher's explicit patched-version claim supersedes a stale
@@ -272,6 +274,8 @@ def pick(tool, repo, pinned, releases, advisories):
                 "major_change": False,
                 "cooldown_bypassed": True,
             }
+    if blocked is not None:
+        blocked.append(f"{tool}: no published same-major release resolves all affected advisories")
     return None  # No current-major stable release resolving all known risks.
 
 
@@ -313,6 +317,7 @@ def tool_advisories(repo):
 def plan(pins, fetch_releases, fetch_advisories):
     choices = []
     faults = []
+    blocked = []
     for key, (tool, repo, reader) in toolchain.TOOLS.items():
         raw = pins.get(key, "")
         pinned = reader(raw)
@@ -326,7 +331,7 @@ def plan(pins, fetch_releases, fetch_advisories):
                 raise ValueError("no published releases")
             if not isinstance(advisories, list):
                 raise ValueError("invalid advisories response")
-            choice = pick(tool, repo, pinned, releases, advisories)
+            choice = pick(tool, repo, pinned, releases, advisories, blocked)
             if choice:
                 choices.append(choice)
         except (ValueError, ConnectionError, KeyError, TypeError) as exc:
@@ -335,7 +340,7 @@ def plan(pins, fetch_releases, fetch_advisories):
     # BuildKit goes first so the builder and buildx do not change together.
     choices.sort(key=lambda item: ORDER.index(item["tool"]))
     return {"selected": choices[0] if choices else None,
-            "queued": choices[1:], "faults": faults}
+            "queued": choices[1:], "faults": faults, "blocked": blocked}
 
 
 def apply(choice, path, digest=None):

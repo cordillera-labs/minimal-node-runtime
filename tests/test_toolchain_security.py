@@ -275,6 +275,22 @@ class Plan(unittest.TestCase):
         self.assertEqual(result["selected"]["tool"],"buildkit")
         self.assertEqual([x["tool"] for x in result["queued"]],["buildx"])
 
+    def test_no_eligible_upgrade_is_not_always_recovered(self):
+        for fixed, available in (("v1.0.0", "v0.99.9"), ("v0.34.2", "v0.33.1")):
+            with self.subTest(fixed=fixed):
+                blocked = []
+                item = advisory("github.com/moby/buildkit", "0.20.0", "0.34.2", fixed)
+                self.assertIsNone(sec.pick("buildkit", "moby/buildkit", "v0.33.1",
+                                           [release(available)], [item], blocked))
+                self.assertTrue(blocked)
+
+    def test_recovered_pin_has_no_blocked_advisory(self):
+        blocked = []
+        item = advisory("github.com/moby/buildkit", "0.20.0", "0.34.2", "v0.34.2")
+        self.assertIsNone(sec.pick("buildkit", "moby/buildkit", "v0.34.2",
+                                   [release("v0.34.2")], [item], blocked))
+        self.assertEqual(blocked, [])
+
     def test_fault_is_visible_and_no_guess_when_api_unavailable(self):
         def adv(repo):
             if repo=="moby/buildkit":
@@ -358,6 +374,34 @@ class Apply(unittest.TestCase):
                      "advisories":["GHSA-abcd-1234-efgh"],"cooldown_bypassed":True}
             with self.assertRaisesRegex(ValueError,"registry-verified"):
                 sec.apply(upgrade,file)
+
+class SecurityLifecycleWiring(unittest.TestCase):
+    def test_failure_alert_closes_only_after_recovery_evidence(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/toolchain-security.yml").read_text()
+        reconcile = workflow.split("- name: Reconcile resolved security failure alerts", 1)[1].split("- name: Report unmatched pending security PR", 1)[0]
+        self.assertIn("steps.pending.outputs.number == ''", reconcile)
+        for gate in (".faults | length", ".blocked | length", ".queued | length",
+                     "cmp -s toolchain.env", "scripts/verify-published.sh signature",
+                     "scripts/verify-published.sh vuln", "scripts/verify-published.sh legacy-vuln",
+                     "scripts/verify-published.sh provenance", "scripts/verify-published.sh sbom",
+                     'branches/main', '--label toolchain-security-auto'):
+            self.assertIn(gate, reconcile)
+            self.assertLess(reconcile.index(gate), reconcile.index("scripts/issue.sh close toolchain-security-failure"))
+        self.assertEqual(workflow.count("scripts/issue.sh close toolchain-security-failure"), 1)
+
+    def test_pending_security_pr_refresh_remains_fail_closed(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/toolchain-security.yml").read_text()
+        propose = workflow.split("- name: Resolve pinned digest", 1)[1].split("- name: Create auditable security PR", 1)[0]
+        self.assertIn('gh pr diff "$PENDING_PR" --name-only', propose)
+        self.assertIn("python3 scripts/toolchain_routine.py rebase", propose)
+        self.assertIn('cmp toolchain.env "$RUNNER_TEMP/security-rebased.env"', propose)
+        self.assertIn('git commit-tree "$tree" -p "$old_head" -p "$planned_main"', propose)
+        self.assertIn('git push origin "$head:refs/heads/$branch"', propose)
+        self.assertNotIn("git push --force", propose)
+        self.assertIn('gh run watch "$child" --exit-status', workflow)
+        self.assertIn('python3 scripts/toolchain_observation_drift.py "$TESTED_MAIN"', workflow)
+        self.assertIn('--match-head-commit "$HEAD"', workflow)
+
 
 if __name__=="__main__":
     unittest.main()

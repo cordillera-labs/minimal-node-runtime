@@ -22,6 +22,7 @@ jobs:
       contents: write
       actions: write
       packages: read
+      attestations: read
       pull-requests: write
       issues: write
     env:
@@ -74,22 +75,83 @@ jobs:
             echo 'No direct GHSA-patched pin qualifies for automatic upgrade.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Never collide with an existing pending security PR
+      - name: Inspect existing pending security PR
         id: pending
-        if: steps.plan.outputs.selected == 'true'
         run: |
-          existing=$(gh pr list --state open --label toolchain-security-auto \
-            --json number --jq '.[0].number // empty')
-          if [[ -n "$existing" ]]; then
-            echo "Pending automated PR #$existing; not opening another."
-            echo 'skip=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'skip=false' >> "$GITHUB_OUTPUT"
-          fi
+          existing=$(gh pr list --state open --label toolchain-security-auto --limit 2 \
+            --json number,headRefName,headRefOid,baseRefName,isDraft,author)
+          count=$(jq -er 'length' <<<"$existing")
+          [[ "$count" -le 1 ]] || { echo 'Multiple security PRs require review'; exit 1; }
+          number=$(jq -r '.[0].number // empty' <<<"$existing")
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$existing" > "$RUNNER_TEMP/security-pending.json"
+
+      - name: Reconcile resolved security failure alerts
+        if: steps.plan.outputs.selected == 'false' && steps.pending.outputs.number == ''
+        run: |
+          set -euo pipefail
+          # No automatic candidate can also mean an unresolved major-only fix
+          # or an unavailable patched release. Never close on that ambiguity.
+          jq -e '(.faults | length) == 0 and (.blocked | length) == 0 and .selected == null and (.queued | length) == 0' \
+            "$RUNNER_TEMP/toolchain-security.json" >/dev/null || exit 0
+          alert=$(gh issue list --state open --label toolchain-security-failure \
+            --json number,title --jq '.[] | select(.title == "Automated toolchain security update did not finish") | .number')
+          [[ -n "$alert" ]] || exit 0
+          # A merge alone does not prove publication recovered. Require a
+          # successful normal Update run using exactly the current tool pins.
+          updates=$(gh run list --workflow update.yml --branch main --status success --limit 10 \
+            --json databaseId,headSha)
+          update_id=''
+          while IFS=$'\t' read -r run head; do
+            [[ "$run" =~ ^[0-9]+$ && "$head" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            gh api "repos/$GH_REPO/contents/toolchain.env?ref=$head" --jq .content | base64 --decode > "$RUNNER_TEMP/security-update.env"
+            if cmp -s toolchain.env "$RUNNER_TEMP/security-update.env"; then
+              update_id="$run"
+              break
+            fi
+          done < <(jq -r '.[] | [.databaseId, .headSha] | @tsv' <<<"$updates")
+          [[ -n "$update_id" ]] || { echo 'Awaiting successful Update with current pins'; exit 0; }
+
+          # Independently verify the existing stable images, even when Update
+          # skipped signing because the reproducible digests were unchanged.
+          export COSIGN_IMAGE
+          COSIGN_IMAGE=$(sed -n 's/^COSIGN_IMAGE=//p' toolchain.env)
+          image_repository=$(sed -n 's/^IMAGE_REPOSITORY=//p' toolchain.env)
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin >/dev/null
+          lines=$(python3 scripts/lock.py lines)
+          jq -e 'type == "array" and length > 0 and all(test("^[1-9][0-9]{0,2}$"))' <<<"$lines" >/dev/null
+          while IFS= read -r line; do
+            digest=$(python3 scripts/lock.py get "state/$line/stable.lock" PUBLISHED_DIGEST)
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+            actual=$(docker buildx imagetools inspect "$image_repository:$line" --format '{{json .Manifest}}' | jq -er .digest)
+            [[ "$actual" = "$digest" ]] || exit 1
+            ref="$image_repository@$digest"
+            scripts/verify-published.sh signature "$ref"
+            if ! scripts/verify-published.sh vuln "$ref"; then
+              scripts/verify-published.sh legacy-vuln "$ref"
+            fi
+            scripts/verify-published.sh provenance "$ref"
+            scripts/verify-published.sh sbom "$ref"
+            echo "Verified stable Node $line: $digest" >> "$GITHUB_STEP_SUMMARY"
+          done < <(jq -r '.[]' <<<"$lines")
+          [[ "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$(git rev-parse HEAD)" ]] || { echo 'Main advanced after plan; defer alert reconciliation'; exit 0; }
+          [[ "$(gh pr list --state open --label toolchain-security-auto --limit 1 --json number --jq length)" = 0 ]] || exit 0
+          scripts/issue.sh close toolchain-security-failure \
+            'Automated toolchain security update did not finish' \
+            "Fresh advisory observation found no unresolved direct toolchain update or pending security PR. Successful Update: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$update_id. Stable image signatures and attestations verified: $RUN_URL."
+
+      - name: Report unmatched pending security PR
+        if: steps.plan.outputs.selected == 'false' && steps.pending.outputs.number != ''
+        run: |
+          echo 'Pending security PR no longer matches an eligible plan; requires review.'
+          exit 1
 
       - name: Resolve pinned digest and prepare exactly one security pin
         id: propose
-        if: steps.plan.outputs.selected == 'true' && steps.pending.outputs.skip == 'false'
+        if: steps.plan.outputs.selected == 'true'
+        env:
+          PENDING_PR: ${{ steps.pending.outputs.number }}
+          APP_SLUG: ${{ steps.toolchain-app.outputs.app-slug }}
         run: |
           plan="$RUNNER_TEMP/toolchain-security.json"
           tool=$(jq -er '.selected.tool' "$plan")
@@ -100,9 +162,37 @@ jobs:
           [[ "$old" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           [[ "$new" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
           [[ "$key" =~ ^(BUILDKIT_IMAGE|BUILDX_VERSION|COSIGN_IMAGE|TRIVY_VERSION)$ ]] || exit 1
+          planned_main=$(git rev-parse HEAD)
           git fetch --quiet origin main
-          git switch -c "security/toolchain-$tool-$new-$GITHUB_RUN_ID" origin/main
-          branch=$(git branch --show-current)
+          [[ "$(git rev-parse origin/main)" = "$planned_main" ]] || { echo 'Main advanced after plan; retry'; exit 1; }
+          branch="security/toolchain-$tool-$new-$GITHUB_RUN_ID"
+          if [[ -n "$PENDING_PR" ]]; then
+            item=$(jq -ec '.[0]' "$RUNNER_TEMP/security-pending.json")
+            branch=$(jq -er .headRefName <<<"$item")
+            old_head=$(jq -er .headRefOid <<<"$item")
+            author=$(jq -er .author.login <<<"$item")
+            prefix="security/toolchain-$tool-$new-"
+            [[ "$branch" = "$prefix"* && "${branch#"$prefix"}" =~ ^[0-9]+$ && "$old_head" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            [[ "$(jq -er .baseRefName <<<"$item")" = main && "$(jq -r .isDraft <<<"$item")" = false ]] || exit 1
+            if [[ "$author" != 'github-actions[bot]' ]]; then
+              [[ -n "$APP_SLUG" && ( "$author" = "app/$APP_SLUG" || "$author" = "${APP_SLUG}[bot]" ) ]] || exit 1
+            fi
+            [[ "$(gh pr diff "$PENDING_PR" --name-only)" = toolchain.env ]] || exit 1
+            if [[ "$(git rev-parse --is-shallow-repository)" = true ]]; then
+              git fetch --quiet --unshallow origin main
+            fi
+            git fetch --quiet origin "$branch"
+            [[ "$(git rev-parse FETCH_HEAD)" = "$old_head" ]] || exit 1
+            merge_base=$(git merge-base "$planned_main" "$old_head")
+            [[ "$(git diff --name-only --no-renames "$merge_base" "$old_head")" = toolchain.env ]] || exit 1
+            git show "$merge_base:toolchain.env" > "$RUNNER_TEMP/security-original.env"
+            git show "$old_head:toolchain.env" > "$RUNNER_TEMP/security-proposed.env"
+            git show "$planned_main:toolchain.env" > "$RUNNER_TEMP/security-current.env"
+            python3 scripts/toolchain_routine.py rebase --tool "$tool" \
+              --base "$RUNNER_TEMP/security-original.env" --candidate "$RUNNER_TEMP/security-proposed.env" \
+              --current "$RUNNER_TEMP/security-current.env" --out "$RUNNER_TEMP/security-rebased.env"
+          fi
+          git switch --detach "$planned_main"
           digest=''
           case "$tool" in
             buildkit) reference="moby/buildkit:$new" ;;
@@ -118,6 +208,11 @@ jobs:
           if [[ -n "$digest" ]]; then args=(--digest "$digest"); fi
           python3 scripts/toolchain_security.py apply \
             --plan "$plan" --toolchain toolchain.env "${args[@]}"
+          if [[ -n "$PENDING_PR" ]]; then
+            # The old proposal must agree byte-for-byte with a fresh GHSA plan
+            # and fresh registry digest lookup; never execute code from its branch.
+            cmp toolchain.env "$RUNNER_TEMP/security-rebased.env"
+          fi
           if [[ "$tool" = cosign ]]; then
             # CI does not sign images. Validate the new Cosign binary against
             # a real existing stable production signature *before* merging.
@@ -135,11 +230,25 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -- toolchain.env
-          git commit -m "Security: pin $tool $old to $new"
-          git push --set-upstream origin "$branch"
+          if [[ -n "$PENDING_PR" ]]; then
+            tree=$(git write-tree)
+            if [[ "$(git rev-parse "$old_head^{tree}")" = "$tree" ]] && git merge-base --is-ancestor "$planned_main" "$old_head"; then
+              head="$old_head"
+            else
+              head=$(git commit-tree "$tree" -p "$old_head" -p "$planned_main" -m "Refresh verified security pin on main")
+              # A regular fast-forward push cannot overwrite concurrent branch changes.
+              [[ "$(gh pr view "$PENDING_PR" --json headRefOid --jq .headRefOid)" = "$old_head" ]] || exit 1
+              git push origin "$head:refs/heads/$branch"
+            fi
+          else
+            git commit -m "Security: pin $tool $old to $new"
+            head=$(git rev-parse HEAD)
+            git push origin "$head:refs/heads/$branch"
+          fi
           {
             echo "branch=$branch"
-            echo "head=$(git rev-parse HEAD)"
+            echo "head=$head"
+            echo "tested_main=$planned_main"
             echo "tool=$tool"
             echo "new=$new"
           } >> "$GITHUB_OUTPUT"
@@ -152,7 +261,12 @@ jobs:
           TOOL: ${{ steps.propose.outputs.tool }}
           VERSION: ${{ steps.propose.outputs.new }}
           TOOLCHAIN_APP_TOKEN: ${{ steps.toolchain-app.outputs.token }}
+          PENDING_PR: ${{ steps.pending.outputs.number }}
         run: |
+          if [[ -n "$PENDING_PR" ]]; then
+            echo "number=$PENDING_PR" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           gh label create toolchain-security-auto --force \
             --description 'GHSA-backed automated toolchain pin upgrade' >/dev/null
           {
@@ -218,11 +332,27 @@ jobs:
           PR: ${{ steps.pr.outputs.number }}
           HEAD: ${{ steps.propose.outputs.head }}
           TOOLCHAIN_APP_TOKEN: ${{ steps.merge-app.outputs.token }}
+          TESTED_MAIN: ${{ steps.propose.outputs.tested_main }}
         run: |
+          # The checkout's original App token may have expired during CI.
+          # Use the fresh scoped token (or job token) for this read-only fetch.
+          auth=$(printf 'x-access-token:%s' "${TOOLCHAIN_APP_TOKEN:-$GH_TOKEN}" | base64 -w0)
+          echo "::add-mask::$auth"
+          fetch_args=()
+          if [[ "$(git rev-parse --is-shallow-repository)" = true ]]; then
+            fetch_args=(--unshallow)
+          fi
+          git -c http.https://github.com/.extraheader= \
+            -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            fetch --quiet "${fetch_args[@]}" origin main
+          unset auth
+          current_main=$(git rev-parse FETCH_HEAD)
+          python3 scripts/toolchain_observation_drift.py "$TESTED_MAIN" "$current_main"
+          [[ "$(gh api "repos/$GH_REPO/branches/main" --jq .commit.sha)" = "$current_main" ]] || { echo 'Main advanced during validation'; exit 1; }
           actual=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
           [ "$actual" = "$HEAD" ] || { echo 'PR head changed after CI'; exit 1; }
           # Honor branch protection; never use --admin or force.
-          GH_TOKEN="${TOOLCHAIN_APP_TOKEN:-$GH_TOKEN}" gh pr merge "$PR" --squash --delete-branch
+          GH_TOKEN="${TOOLCHAIN_APP_TOKEN:-$GH_TOKEN}" gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD"
           if [[ -n "${TOOLCHAIN_APP_TOKEN:-}" ]]; then
             # App merges already trigger the toolchain.env push filter in
             # update.yml. Dispatching a second run cancels one pending run.
