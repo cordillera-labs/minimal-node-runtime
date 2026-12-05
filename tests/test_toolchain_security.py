@@ -275,6 +275,22 @@ class Plan(unittest.TestCase):
         self.assertEqual(result["selected"]["tool"],"buildkit")
         self.assertEqual([x["tool"] for x in result["queued"]],["buildx"])
 
+    def test_no_eligible_upgrade_is_not_always_recovered(self):
+        for fixed, available in (("v1.0.0", "v0.99.9"), ("v0.34.2", "v0.33.1")):
+            with self.subTest(fixed=fixed):
+                blocked = []
+                item = advisory("github.com/moby/buildkit", "0.20.0", "0.34.2", fixed)
+                self.assertIsNone(sec.pick("buildkit", "moby/buildkit", "v0.33.1",
+                                           [release(available)], [item], blocked))
+                self.assertTrue(blocked)
+
+    def test_recovered_pin_has_no_blocked_advisory(self):
+        blocked = []
+        item = advisory("github.com/moby/buildkit", "0.20.0", "0.34.2", "v0.34.2")
+        self.assertIsNone(sec.pick("buildkit", "moby/buildkit", "v0.34.2",
+                                   [release("v0.34.2")], [item], blocked))
+        self.assertEqual(blocked, [])
+
     def test_fault_is_visible_and_no_guess_when_api_unavailable(self):
         def adv(repo):
             if repo=="moby/buildkit":
