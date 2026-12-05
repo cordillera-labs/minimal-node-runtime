@@ -133,7 +133,7 @@ jobs:
             [[ "$branch" = "$prefix"* && "${branch#"$prefix"}" =~ ^[0-9]+$ && "$old_head" =~ ^[0-9a-f]{40}$ ]] || exit 1
             [[ "$(jq -er .baseRefName <<<"$item")" = main && "$(jq -r .isDraft <<<"$item")" = false ]] || exit 1
             if [[ "$author" != 'github-actions[bot]' ]]; then
-              [[ -n "$APP_SLUG" && ( "$author" = "app/$APP_SLUG" || "$author" = "$APP_SLUG[bot]" ) ]] || exit 1
+              [[ -n "$APP_SLUG" && ( "$author" = "app/$APP_SLUG" || "$author" = "${APP_SLUG}[bot]" ) ]] || exit 1
             fi
             [[ "$(gh pr diff "$PENDING_PR" --name-only)" = toolchain.env ]] || exit 1
             if [[ "$(git rev-parse --is-shallow-repository)" = true ]]; then
