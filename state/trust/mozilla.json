@@ -1,5 +1,5 @@
 {
-  "commit": "8c6023a92c3a0dcd8dd64522562d9ffdc26cba51",
+  "commit": "28eab01ab96ba4885f9f693a946bf027b7d15658",
   "repository": "mozilla-firefox/firefox",
   "roots": {
     "018e13f0772532cf809bd1b17281867283fc48c6e13be9c69812854a490c1b05": {
@@ -380,7 +380,7 @@
     },
     "88ef81de202eb018452e43f864725cea5fbd1fc2d9d205730709c5d8b8690f46": {
       "distrust_after": "",
-      "status": "trusted"
+      "status": "explicitly-untrusted"
     },
     "88f438dcf8ffd1fa8f429115ffe5f82ae1e06e0c70c375faad717b34a49e7265": {
       "distrust_after": "",
@@ -392,7 +392,7 @@
     },
     "8a866fd1b276b57e578e921c65828a2bed58e9f2f288054134b7f1f4bfc9cc74": {
       "distrust_after": "",
-      "status": "trusted"
+      "status": "explicitly-untrusted"
     },
     "8d25cd97229dbf70356bda4eb3cc734031e24cf00fafcfd32dc76eb5841c7ea8": {
       "distrust_after": "",
@@ -427,10 +427,6 @@
       "status": "trusted"
     },
     "96bcec06264976f37460779acf28c5a7cfe8a3c0aae11a8ffcee05c0bddf08c6": {
-      "distrust_after": "",
-      "status": "trusted"
-    },
-    "9a114025197c5bb95d94e63d55cd43790847b646b23cdf11ada4a00eff15fb48": {
       "distrust_after": "",
       "status": "trusted"
     },
@@ -552,7 +548,7 @@
     },
     "d48d3d23eedb50a459e55197601c27774b9d7b18c94d5a059511a10250b93168": {
       "distrust_after": "",
-      "status": "trusted"
+      "status": "explicitly-untrusted"
     },
     "d5917a7791eb7cf20a2e57eb98284a67b28a57e89182da53d546678c9fde2b4f": {
       "distrust_after": "",
@@ -638,10 +634,6 @@
       "distrust_after": "",
       "status": "explicitly-untrusted"
     },
-    "edf7ebbca27a2a384d387b7d4010c666e2edb4843e4c29b4ae1d5b9332e6b24d": {
-      "distrust_after": "",
-      "status": "trusted"
-    },
     "eec5496b988ce98625b934092eec2908bed0b0f316c2d4730c84eaf1f3d34881": {
       "distrust_after": "",
       "status": "trusted"
@@ -679,5 +671,5 @@
       "status": "trusted"
     }
   },
-  "source_sha256": "3ec2b4d240dc12c747eaf450061db84af757c483bbda302f9e29ceb5d70be510"
+  "source_sha256": "6d177e33ab54b338edfee24dc3868585833636716a320a725137ab4a15927292"
 }
