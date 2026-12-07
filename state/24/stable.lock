@@ -2,17 +2,17 @@
 # The hourly update workflow writes this file after a successful publish.
 # Edit it by hand only to roll back, and expect the next run to re-evaluate it.
 CHANNEL=stable
-EVALUATED_AT=2026-12-05T17:11:01Z
+EVALUATED_AT=2026-12-07T08:08:00Z
 BUILD_DEFINITION_SHA256=eb235b91d27759724397c229076c06e0718c1af1e04cce26c71c7ae2cbad53f0
 BUILD_DEFINITION_ACCEPTED=repository change
-SOURCE_DATE_EPOCH=1795262400
+SOURCE_DATE_EPOCH=1795996800
 HELPER_IMAGE=docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 HELPER_IMAGE_RELEASED=2026-11-23T00:00:00Z
 HELPER_IMAGE_ACCEPTED=cooldown elapsed (image created 2026-11-23T00:00:00Z)
-NODE_VERSION=24.22.3
-NODE_SHA256=061ec3e3062115705b56b51fa9cc330ab50d34b6969387d4e4b1a50c6809acc2
-NODE_RELEASED=2026-11-10
-NODE_ACCEPTED=security (nodejs.org marks 24.22.3 as security releases)
+NODE_VERSION=24.23.0
+NODE_SHA256=87245483164e626bcc267117435d5642609c53df37a26cc51d9545cc9956b49a
+NODE_RELEASED=2026-11-30
+NODE_ACCEPTED=cooldown elapsed (released 2026-11-30)
 DEB_BASE_FILES_VERSION=13.8+deb13u8
 DEB_BASE_FILES_SUITE=trixie
 DEB_BASE_FILES_URL=https://snapshot.debian.org/file/d5911fce30a3fbc7fef5f99005821c8cdfa62fc4
@@ -50,8 +50,8 @@ DEB_LIBSTDCXX6_SHA256=ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32
 DEB_LIBSTDCXX6_RELEASED=2026-07-09T00:00:00Z
 DEB_LIBSTDCXX6_ACCEPTED=initial
 BREAKING_PACKAGES=
-PUBLISHED_DIGEST=sha256:2636c0bbabad52ce12ab326743e55e2ad33f1d23f8a01a4681dbc49fd21c6005
-PUBLISHED_TAG=24.22.3-trixie-43b718d33b5b
-PUBLISHED_COMMIT=fb17c1ab7f8523db17ad63967f0c5eb7ce278716
-PUBLISHED_RELEASE=https://github.com/cordillera-labs/minimal-node-runtime/releases/tag/24.22.3-trixie-43b718d33b5b
-PUBLISHED_RUN=https://github.com/cordillera-labs/minimal-node-runtime/actions/runs/47119827979
+PUBLISHED_DIGEST=sha256:b9a1fe9335af09ff3d1525f8b3d2023da5fce87aaff5d18b9db773185dd65a38
+PUBLISHED_TAG=24.23.0-trixie-a10610f48d86
+PUBLISHED_COMMIT=f0088fb6da6897df0c9faca305dedbf60717a297
+PUBLISHED_RELEASE=https://github.com/cordillera-labs/minimal-node-runtime/releases/tag/24.23.0-trixie-a10610f48d86
+PUBLISHED_RUN=https://github.com/cordillera-labs/minimal-node-runtime/actions/runs/47777473244
