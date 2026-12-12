@@ -1,0 +1,55 @@
+name: Sign a published image (keyless)
+description: >-
+  Sign a pushed image digest with cosign through Sigstore (keyless), and
+  attach an optional vulnerability report and an optional CycloneDX SBOM as
+  cosign attestations. Keeps what already verifies, creates what is missing,
+  then verifies everything as a consumer would. Works in private repositories
+  on any GitHub plan; the certificate in the public Rekor log names the
+  repository, the signing workflow file, the ref and the commit. The caller's
+  job needs `id-token: write` and `packages: write`, and a docker login to the
+  registry (publish-image leaves one in place).
+
+inputs:
+  image:
+    description: The pushed image by digest, for example ghcr.io/ORG/NAME@sha256:...
+    required: true
+  signer-workflow:
+    description: >-
+      The workflow file that runs this job, for example
+      .github/workflows/publish.yml. For a reusable workflow, the called file.
+      Consumers verify against this file at signer-ref.
+    required: true
+  signer-ref:
+    description: The only ref allowed to sign. A run on any other ref fails before signing.
+    default: refs/heads/main
+  vuln-predicate:
+    description: Path to a cosign `vuln` predicate (JSON) to attest. Leave empty to skip.
+    default: ''
+  sbom:
+    description: Path to a CycloneDX SBOM (JSON) to attest. Leave empty to skip.
+    default: ''
+  cosign-image:
+    description: >-
+      Cosign image pinned by digest. Leave empty to use the pin in this
+      repository's toolchain.env.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Sign, attest and verify
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        SIGNER_WORKFLOW: ${{ inputs.signer-workflow }}
+        SIGNER_REF: ${{ inputs.signer-ref }}
+        VULN_PREDICATE: ${{ inputs.vuln-predicate }}
+        SBOM: ${{ inputs.sbom }}
+        COSIGN_IMAGE_INPUT: ${{ inputs.cosign-image }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        bash "$ACTION_PATH/sign-image.test.sh"
+        COSIGN_IMAGE="${COSIGN_IMAGE_INPUT:-$(sed -n 's/^COSIGN_IMAGE=//p' "$ACTION_PATH/../../toolchain.env")}"
+        export COSIGN_IMAGE
+        bash "$ACTION_PATH/sign-image.sh"
