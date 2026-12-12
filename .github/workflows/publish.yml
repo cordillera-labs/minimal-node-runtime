@@ -406,32 +406,26 @@ jobs:
             echo "- $check: $state" >> "$GITHUB_STEP_SUMMARY"
           done
 
-      - name: Sign the digest (keyless)
-        if: steps.channel.outputs.unchanged != 'true' && steps.existing.outputs.signature != 'present'
-        env:
-          DIGEST: ${{ steps.reproduce.outputs.digest }}
-        run: |
-          docker run --rm --user "$(id -u):$(id -g)" \
-            -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN -e GITHUB_ACTIONS \
-            -e HOME=/tmp -e DOCKER_CONFIG=/docker-config -v "$HOME/.docker:/docker-config:ro" \
-            "$COSIGN_IMAGE" sign --yes "$IMAGE_REPOSITORY@$DIGEST"
-
-      - name: Attest the scan result
+      - name: Write the scan predicate
         if: steps.channel.outputs.unchanged != 'true' && steps.existing.outputs.vuln != 'present'
-        env:
-          DIGEST: ${{ steps.reproduce.outputs.digest }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          BUILDER_ID: ${{ github.server_url }}/${{ github.repository }}/.github/workflows/publish.yml
         run: |
           work="$RUNNER_TEMP/work"
           db=$(trivy version --cache-dir "$GITHUB_WORKSPACE/.cache/trivy" --format json | jq -r '.VulnerabilityDB.UpdatedAt // "unknown"')
           finished=$(jq -r '.CreatedAt' "$work/scan.json")
           scripts/vuln-predicate.sh "$work/scan.json" "$TRIVY_VERSION" "$db" "$finished" "$finished" > "$work/vuln-predicate.json"
-          docker run --rm --user "$(id -u):$(id -g)" \
-            -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN -e GITHUB_ACTIONS \
-            -e HOME=/tmp -e DOCKER_CONFIG=/docker-config -v "$HOME/.docker:/docker-config:ro" \
-            -v "$work:/work:ro" \
-            "$COSIGN_IMAGE" attest --yes --type vuln --predicate /work/vuln-predicate.json "$IMAGE_REPOSITORY@$DIGEST"
+
+      # The shared action signs and attests the scan keylessly, keeping what
+      # already verifies. Its identity is this file at refs/heads/main, the one
+      # that verify-published.sh and consumers check.
+      - name: Sign the digest and attest the scan result (keyless)
+        if: >-
+          steps.channel.outputs.unchanged != 'true'
+          && (steps.existing.outputs.signature != 'present' || steps.existing.outputs.vuln != 'present')
+        uses: ./actions/sign-image # zizmor: ignore[self-repository] pinned actionlint 1.7.12 does not recognize $/ refs; checkout already performed
+        with:
+          image: ${{ env.IMAGE_REPOSITORY }}@${{ steps.reproduce.outputs.digest }}
+          signer-workflow: .github/workflows/publish.yml
+          vuln-predicate: ${{ steps.existing.outputs.vuln != 'present' && format('{0}/work/vuln-predicate.json', runner.temp) || '' }}
 
       - name: Attest the build provenance
         if: steps.channel.outputs.unchanged != 'true' && steps.existing.outputs.provenance != 'present'
