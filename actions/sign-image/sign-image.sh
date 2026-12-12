@@ -17,7 +17,8 @@
 #   SBOM             optional path to a CycloneDX SBOM (JSON)
 #   COSIGN_IMAGE     cosign image pinned by digest
 #   GITHUB_REPOSITORY, GITHUB_SERVER_URL, GITHUB_REF  (set by Actions)
-# Needs a docker login to the registry in $HOME/.docker and, to create
+# Needs a docker login to the registry, in $DOCKER_CONFIG when set and in
+# $HOME/.docker otherwise, and, to create
 # anything, the job's `id-token: write`.
 set -euo pipefail
 
@@ -64,10 +65,15 @@ server="${GITHUB_SERVER_URL:-https://github.com}"
 identity="^$(regex_escape "$server/$GITHUB_REPOSITORY/$SIGNER_WORKFLOW@$SIGNER_REF")$"
 issuer=https://token.actions.githubusercontent.com
 
+# The caller's registry login: a job that keeps its token off the runner's home
+# directory sets DOCKER_CONFIG to a job-scoped directory.
+docker_config="${DOCKER_CONFIG:-$HOME/.docker}"
+[[ -d "$docker_config" ]] || fail "no docker config at $docker_config: log in to the registry first"
+
 cosign() {
     docker run --rm --user "$(id -u):$(id -g)" \
         -e ACTIONS_ID_TOKEN_REQUEST_URL -e ACTIONS_ID_TOKEN_REQUEST_TOKEN -e GITHUB_ACTIONS \
-        -e HOME=/tmp -e DOCKER_CONFIG=/docker-config -v "$HOME/.docker:/docker-config:ro" \
+        -e HOME=/tmp -e DOCKER_CONFIG=/docker-config -v "$docker_config:/docker-config:ro" \
         -v "$work:/work:ro" "$COSIGN_IMAGE" "$@"
 }
 

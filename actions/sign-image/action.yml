@@ -7,7 +7,8 @@ description: >-
   on any GitHub plan; the certificate in the public Rekor log names the
   repository, the signing workflow file, the ref and the commit. The caller's
   job needs `id-token: write` and `packages: write`, and a docker login to the
-  registry (publish-image leaves one in place).
+  registry (publish-image leaves one in place), read from DOCKER_CONFIG when
+  the job sets it and from ~/.docker otherwise.
 
 inputs:
   image:

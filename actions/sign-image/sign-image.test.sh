@@ -24,7 +24,9 @@ chmod +x "$dir/bin/docker"
 digest="sha256:$(printf 'a%.0s' {1..64})"
 echo '{"scanner":{}}' > "$dir/vuln.json"
 echo '{"bomFormat":"CycloneDX"}' > "$dir/sbom.json"
-export PATH="$dir/bin:$PATH" MOCK_LOG="$dir/log" MOCK_STATE="$dir/state" RUNNER_TEMP="$dir"
+mkdir -p "$dir/home/.docker" "$dir/job-docker"
+export PATH="$dir/bin:$PATH" MOCK_LOG="$dir/log" MOCK_STATE="$dir/state" RUNNER_TEMP="$dir" HOME="$dir/home"
+unset DOCKER_CONFIG
 export GITHUB_REPOSITORY=o/r GITHUB_SERVER_URL=https://github.com GITHUB_REF=refs/heads/main
 export COSIGN_IMAGE="cosign@$digest" SIGNER_WORKFLOW=.github/workflows/publish.yml SIGNER_REF=refs/heads/main
 export IMAGE="ghcr.io/o/r@$digest" VULN_PREDICATE='' SBOM='' MOCK_BROKEN=''
@@ -54,6 +56,14 @@ grep -qF -- "--certificate-identity-regexp ^https://github\.com/o/r/\.github/wor
 grep -qF -- "--certificate-oidc-issuer https://token.actions.githubusercontent.com" "$MOCK_LOG" \
     || { echo "FAIL issuer" >&2; exit 1; }
 
+grep -qF -- "-v $dir/home/.docker:/docker-config:ro" "$MOCK_LOG" \
+    || { echo "FAIL default docker config mount:" >&2; cat "$MOCK_LOG" >&2; exit 1; }
+
+DOCKER_CONFIG="$dir/job-docker" run "a job-scoped docker config" ok
+grep -qF -- "-v $dir/job-docker:/docker-config:ro" "$MOCK_LOG" \
+    || { echo "FAIL DOCKER_CONFIG mount:" >&2; cat "$MOCK_LOG" >&2; exit 1; }
+! grep -qF -- "$dir/home/.docker" "$MOCK_LOG" || { echo "FAIL home config mounted beside DOCKER_CONFIG" >&2; exit 1; }
+
 VULN_PREDICATE="$dir/vuln.json" SBOM="$dir/sbom.json" run "keeps what exists" ok signature vuln sbom
 expect_count "keeps what exists" ' sign --yes ' 0
 expect_count "keeps what exists" ' attest ' 0
@@ -80,4 +90,5 @@ SIGNER_REF=main rejected "bare ref name"
 COSIGN_IMAGE=cosign:latest rejected "unpinned cosign"
 VULN_PREDICATE="$dir/missing.json" rejected "missing predicate"
 SBOM="$dir/missing.json" rejected "missing sbom"
+DOCKER_CONFIG="$dir/nowhere" rejected "no docker config"
 echo "[sign-image] checks passed"

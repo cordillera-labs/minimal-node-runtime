@@ -83,7 +83,9 @@ steps:
       sbom: ${{ runner.temp }}/sbom.cdx.json
 ```
 
-A run on any other ref fails before it signs. A signature from that ref would
+The action reads the registry login from `DOCKER_CONFIG` when the job sets it,
+so a job can keep its write token in a job-scoped directory rather than in the
+runner's `~/.docker`. A run on any other ref fails before it signs. A signature from that ref would
 fail every consumer's check anyway, and Rekor keeps it.
 
 A consumer verifies against the same file and ref:
