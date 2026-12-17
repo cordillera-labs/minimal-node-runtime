@@ -2,8 +2,8 @@
 # The hourly update workflow writes this file after a successful publish.
 # Edit it by hand only to roll back, and expect the next run to re-evaluate it.
 CHANNEL=stable
-EVALUATED_AT=2026-12-09T20:56:36Z
-BUILD_DEFINITION_SHA256=436714924987b26d791de75d00964141de24133b5e2524dc221c07086a981471
+EVALUATED_AT=2026-12-17T16:38:14Z
+BUILD_DEFINITION_SHA256=a3da99d0721e6d4f936a816da0e00b07073f2b665b546c5d00f04c0805fab92d
 BUILD_DEFINITION_ACCEPTED=repository change
 SOURCE_DATE_EPOCH=1796752800
 HELPER_IMAGE=docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
